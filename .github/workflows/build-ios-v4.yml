@@ -1,0 +1,74 @@
+name: Build Ledger iOS v4
+
+on:
+  workflow_dispatch:      # lets you press "Run workflow" on GitHub
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Version check
+        run: echo "WORKFLOW v4 - workspace + restricted network"
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Find the app files
+        run: |
+          mkdir -p www
+          if [ ! -f www/index.html ]; then
+            f=$(find . -name index.html -not -path "./node_modules/*" -not -path "./ios/*" | head -n 1)
+            if [ -z "$f" ]; then echo "::error::index.html not found. Upload the app file index.html to the repository (root or a www folder)."; exit 1; fi
+            echo "Using $f"; cp "$f" www/index.html; if [ -d lib ] && [ ! -d www/lib ]; then cp -R lib www/lib; fi
+          fi
+          ls -la www
+
+      - name: Install packages
+        run: npm install
+
+      - name: Create the iOS project
+        run: npx cap add ios
+
+      - name: Make app icons
+        run: npx @capacitor/assets generate --ios || echo "icons skipped"
+
+      - name: Copy the app into the iOS project
+        run: npx cap sync ios
+
+      - name: Restrict network access
+        run: |
+          perl -pi -e 's#<access origin="\*" />#<access origin="https://open.er-api.com" /><access origin="https://cdn.jsdelivr.net" /><access origin="https://api.coingecko.com" /><access origin="https://fonts.googleapis.com" /><access origin="https://fonts.gstatic.com" />#' ios/App/App/config.xml
+          cat ios/App/App/config.xml
+
+      - name: Install iOS libraries
+        run: |
+          cd ios/App
+          ls
+          pod --version
+          pod install --repo-update
+          ls
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/App/App.xcworkspace \
+            -scheme App -configuration Release -sdk iphoneos \
+            -archivePath build/App.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            archive 2>&1 | tee build.log || { echo "=========== ERRORS ==========="; grep -n "error:" build.log | head -20; ls -R ios/App/Pods | head -20; exit 1; }
+
+      - name: Pack the .ipa
+        run: |
+          mkdir -p build/Payload
+          cp -R build/App.xcarchive/Products/Applications/App.app build/Payload/
+          cd build && zip -qry Ledger.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ledger-ipa
+          path: build/Ledger.ipa
