@@ -1,0 +1,9 @@
+{
+  "appId": "com.yourname.ledger",
+  "appName": "Ledger",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#E8EEE9"
+  }
+}
